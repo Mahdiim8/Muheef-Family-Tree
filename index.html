@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>شجرة العائلة</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap">
+<style>
+:root{--bg:#f6f8f6;--card:#fff;--fg:#17241e;--muted:#5d6d64;--line:#a9beb1;--accent:#1f6b4a;--on:#fff;--hit:#fff0b8;--danger:#a3342a}
+@media (prefers-color-scheme:dark){:root{--bg:#111714;--card:#1a231e;--fg:#e6eee9;--muted:#9db0a5;--line:#47594f;--accent:#7ccaa4;--on:#0d1a13;--hit:#5a4b10;--danger:#f0938a;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 Tajawal,system-ui,sans-serif}
+header{padding:20px 16px 0;text-align:center}
+h1{margin:0 0 12px;font-size:1.8rem}
+.bar{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:8px}
+input,button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 14px}
+button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.danger{color:var(--danger)}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#note{color:var(--muted);margin:4px 0;min-height:1.6em}
+#scroll{overflow:auto;padding:12px 16px 48px}
+#tree{width:max-content;margin:0 auto}
+ul{display:flex;justify-content:center;list-style:none;margin:0;padding:0}
+li{position:relative;display:flex;flex-direction:column;align-items:center;padding:20px 6px 0}
+li li::before{content:"";position:absolute;top:0;inset-inline:0;border-top:2px solid var(--line)}
+li li:first-child::before{inset-inline-start:50%}
+li li:last-child::before{inset-inline-end:50%}
+li li:only-child::before{display:none}
+li li::after{content:"";position:absolute;top:0;left:calc(50% - 1px);height:20px;border-left:2px solid var(--line)}
+li>ul{position:relative;padding-top:20px}
+li>ul::before{content:"";position:absolute;top:0;left:calc(50% - 1px);height:20px;border-left:2px solid var(--line)}
+.person{min-width:88px;max-width:170px;padding:8px 12px;text-align:center;background:var(--card);border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:10px;overflow-wrap:anywhere}
+.person b{display:block}
+.person.hit{background:var(--hit)}
+.tog{margin-top:-2px;min-width:44px;padding:0 8px;border-radius:0 0 12px 12px;color:var(--accent);position:relative;z-index:1}
+dialog{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:12px;width:min(340px,calc(100% - 32px));box-sizing:border-box}
+dialog::backdrop{background:#0008}
+dialog h2{margin:0 0 10px;font-size:1.2rem}
+label{display:block;margin-bottom:8px;color:var(--muted)}
+label input{display:block;width:100%;box-sizing:border-box}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="bar">
+    <input id="q" type="search" placeholder="ابحث عن اسم" aria-label="ابحث عن اسم">
+    <button id="open">فتح الكل</button><button id="close">طي الكل</button>
+    <button id="out" aria-label="تصغير">−</button><button id="in" aria-label="تكبير">+</button>
+  </div>
+  <div class="bar" id="edit" hidden>
+    <button id="copy" class="primary">نسخ البيانات</button><button id="save">تنزيل family.js</button>
+    <button id="rename">اسم الشجرة</button><button id="first">إضافة أول شخص</button><button id="reset" class="danger">إلغاء تعديلاتي</button>
+  </div>
+  <p id="note" role="status"></p>
+</header>
+<div id="scroll"><ul id="tree"></ul></div>
+<dialog id="dlg"><form id="form"></form></dialog>
+<script src="family.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const parts = () => location.hash.slice(1).split("&");
+const editing = () => parts().includes("edit");
+let key = "";   // the secret part of the share link; it is never sent to the server
+const KEY = "family-draft:" + location.pathname;
+let data, closed, zoom = 1, query = "";
+
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const kids = id => data.people.filter(p => p.parent === id);
+const find = id => data.people.find(p => p.id === id);
+
+const b64 = bytes => btoa(Array.from(new Uint8Array(bytes), c => String.fromCharCode(c)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64 = text => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+const aes = () => crypto.subtle.importKey("raw", unb64(key), "AES-GCM", false, ["encrypt", "decrypt"]);
+async function load() {
+  key = parts().find(x => x && x !== "edit") || "";
+  const f = window.FAMILY;
+  data = f.data ? JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(f.iv) }, await aes(), unb64(f.data)))) : structuredClone(f);
+  if (editing()) try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && d.rev === data.rev) data = d;   // a newer published file replaces an old draft
+  } catch {}
+}
+function changed() {
+  try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {}
+  $("dlg").close(); render();
+  $("note").textContent = "تم التعديل على جهازك فقط. انسخ البيانات أو نزّل الملف ثم ارفعه إلى GitHub.";
+}
+// Start with three generations open
+function collapseBelow(depth) {
+  closed = new Set();
+  const walk = (p, d) => { if (d >= depth && kids(p.id).length) closed.add(p.id); kids(p.id).forEach(c => walk(c, d + 1)); };
+  kids(null).forEach(p => walk(p, 1));
+}
+
+function render() {
+  const q = query.trim(), hit = new Set(), path = new Set();
+  if (q) data.people.forEach(p => {
+    if (!p.name.includes(q)) return;
+    hit.add(p.id);
+    for (let x = p; x.parent; x = find(x.parent)) path.add(x.parent);
+  });
+  const node = p => {
+    const children = kids(p.id), open = !closed.has(p.id) || path.has(p.id);
+    const card = el(editing() ? "button" : "div", { className: "person" + (hit.has(p.id) ? " hit" : "") }, el("b", { textContent: p.name }));
+    if (editing()) card.onclick = () => personForm(p);
+    const li = el("li", {}, card);
+    if (children.length) {
+      li.append(el("button", { className: "tog", textContent: open ? "−" : "+" + children.length, ariaExpanded: open, ariaLabel: "أبناء " + p.name,
+        onclick: () => { closed.has(p.id) ? closed.delete(p.id) : closed.add(p.id); render(); } }));
+      if (open) li.append(el("ul", {}, ...children.map(node)));
+    }
+    return li;
+  };
+  $("title").textContent = document.title = data.title;
+  $("tree").replaceChildren(...kids(null).map(node));
+  $("edit").hidden = !editing();
+  $("first").hidden = data.people.length > 0;
+  $("note").textContent = q ? (hit.size ? "عدد النتائج: " + hit.size : "لا يوجد اسم مطابق") : editing() ? "وضع التعديل: اضغط على أي شخص." : "";
+  if (q && hit.size) $("tree").querySelector(".hit").scrollIntoView({ block: "nearest", inline: "center" });
+}
+const center = () => $("tree").querySelector(".person")?.scrollIntoView({ block: "nearest", inline: "center" });
+
+function dialog(heading, fields, onSave, ...extra) {
+  const inputs = fields.map(([key, , value]) => el("input", { name: key, value, required: key === "name" || key === "title" }));
+  $("form").replaceChildren(el("h2", { textContent: heading }), ...fields.map(([, label], i) => el("label", {}, label, inputs[i])),
+    el("div", { className: "acts" }, el("button", { className: "primary", textContent: "حفظ" }),
+      el("button", { type: "button", textContent: "إغلاق", onclick: () => $("dlg").close() })), ...extra);
+  $("form").onsubmit = e => { e.preventDefault(); onSave(Object.fromEntries(inputs.map(i => [i.name, i.value.trim()]))); };
+  if (!$("dlg").open) $("dlg").showModal();
+}
+const fieldsFor = p => [["name", "الاسم", p.name || ""]];
+
+function addForm(heading, parent, childId) {
+  dialog(heading, fieldsFor({}), v => {
+    if (!v.name) return;
+    const id = Date.now().toString(36);
+    data.people.push({ id, parent, ...v });
+    if (childId) find(childId).parent = id;
+    closed.delete(parent); changed();
+  });
+}
+function personForm(p) {
+  const btn = (text, onclick, more = {}) => el("button", { type: "button", textContent: text, onclick, ...more });
+  const children = kids(p.id), sibs = kids(p.parent), at = sibs.indexOf(p);
+  const move = step => {
+    const a = data.people.indexOf(p), b = data.people.indexOf(sibs[at + step]);
+    [data.people[a], data.people[b]] = [data.people[b], data.people[a]]; changed();
+  };
+  const acts = el("div", { className: "acts" }, btn("إضافة ابن/ابنة", () => addForm("ابن/ابنة " + p.name, p.id)));
+  if (p.parent) acts.append(btn("إضافة أخ/أخت", () => addForm("أخ/أخت " + p.name, p.parent)));
+  else acts.append(btn("إضافة أب/أم", () => addForm("والد " + p.name, null, p.id)));
+  if (sibs.length > 1) acts.append(btn("تحريك لليمين", () => move(-1), { disabled: at === 0 }), btn("تحريك لليسار", () => move(1), { disabled: at === sibs.length - 1 }));
+  const can = !children.length || (!p.parent && children.length === 1);
+  const del = btn("حذف", () => {
+    if (!confirm("حذف " + p.name + "؟")) return;
+    children.forEach(c => c.parent = p.parent);
+    data.people.splice(data.people.indexOf(p), 1); changed();
+  }, { className: "danger", disabled: !can });
+  const tail = el("div", { className: "acts" }, del);
+  if (!can) tail.append(el("small", { textContent: "احذف الأبناء أولاً." }));
+  dialog(p.name, fieldsFor(p), v => { if (v.name) { Object.assign(p, v); changed(); } }, acts, tail);
+}
+
+async function fileText() {
+  if (!key) {
+    key = b64(crypto.getRandomValues(new Uint8Array(16)));
+    history.replaceState(null, "", "#" + key + "&edit");
+  }
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const box = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aes(), new TextEncoder().encode(JSON.stringify({ ...data, rev: Date.now() })));
+  return "window.FAMILY = " + JSON.stringify({ iv: b64(iv), data: b64(box) }) + ";\n";
+}
+function showLink(message) {
+  const link = location.href.split("#")[0] + "#" + key;
+  dialog("رابط المشاركة", [["link", message + " احفظ هذا الرابط، فلا يمكن فتح الشجرة بدونه.", link]], () => $("dlg").close());
+}
+$("copy").onclick = async () => {
+  const text = await fileText();
+  try { await navigator.clipboard.writeText(text); showLink("تم نسخ البيانات. الصقها مكان محتوى family.js."); }
+  catch { $("note").textContent = "تعذر النسخ. استخدم زر التنزيل."; }
+};
+$("save").onclick = async () => {
+  const a = el("a", { href: URL.createObjectURL(new Blob([await fileText()], { type: "text/javascript" })), download: "family.js" });
+  document.body.append(a); a.click(); a.remove();
+  showLink("تم تنزيل الملف.");
+};
+$("rename").onclick = () => dialog("اسم الشجرة", [["title", "الاسم", data.title]], v => { if (v.title) { data.title = v.title; changed(); } });
+$("first").onclick = () => addForm("أول شخص", null);
+$("reset").onclick = () => { if (confirm("إلغاء كل التعديلات غير المرفوعة؟")) { try { localStorage.removeItem(KEY); } catch {} start(); } };
+$("q").oninput = e => { query = e.target.value; render(); };
+$("open").onclick = () => { closed.clear(); render(); center(); };
+$("close").onclick = () => { collapseBelow(1); render(); center(); };
+const setZoom = z => { zoom = Math.min(1.5, Math.max(0.5, z)); $("tree").style.zoom = zoom; };
+$("in").onclick = () => setZoom(zoom + 0.1);
+$("out").onclick = () => setZoom(zoom - 0.1);
+async function start() {
+  try { await load(); }
+  catch {
+    $("tree").replaceChildren(); $("edit").hidden = true;
+    $("note").textContent = "هذه الشجرة خاصة. افتحها بالرابط الكامل الذي وصلك.";
+    return;
+  }
+  collapseBelow(3); render(); center();
+}
+window.onhashchange = start;
+start();
+</script>
+</body>
+</html>
